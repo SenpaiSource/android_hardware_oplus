@@ -1,4 +1,0 @@
-service vendor.accessories-hal /vendor/bin/hw/vendor.lineage.accessories-service.oplus
-    class hal
-    user system
-    group system
