@@ -276,6 +276,7 @@ class AlertSliderDialog(private val context: Context) :
     }
 
     override fun show() {
+        dialogView.animate().cancel()
         dialogView.alpha = 0f
         super.show()
         dialogView
@@ -287,6 +288,7 @@ class AlertSliderDialog(private val context: Context) :
     }
 
     override fun dismiss() {
+        dialogView.animate().cancel()
         dialogView
             .animate()
             .alpha(0f)
