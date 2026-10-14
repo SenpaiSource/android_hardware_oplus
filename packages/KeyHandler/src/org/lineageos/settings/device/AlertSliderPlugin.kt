@@ -50,7 +50,6 @@ class AlertSliderPlugin : OverlayPlugin {
                                     ),
                                 )
                                 .sendToTarget()
-                            handler.sendEmptyMessage(MSG_DIALOG_SHOW)
                         }
                     }
                 }
@@ -138,9 +137,13 @@ class AlertSliderPlugin : OverlayPlugin {
         private fun handleUpdate(info: NotificationInfo) {
             synchronized(dialogLock) {
                 lastInfo = info
-                handleResetTimeout()
-                launchDozePulse()
                 dialog.setState(info.position, info.mode)
+                if (showing) {
+                    handleResetTimeout()
+                    launchDozePulse()
+                } else {
+                    showing = true
+                }
             }
         }
 

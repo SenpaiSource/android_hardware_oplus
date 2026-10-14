@@ -14,10 +14,12 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.media.AudioSystem
+import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.Settings
+import android.util.Log
 import android.view.KeyEvent
 import com.android.internal.os.DeviceKeyHandler
 import java.io.File
@@ -41,6 +43,7 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
     private val executorService = Executors.newSingleThreadExecutor()
 
     private var wasMuted = false
+    private var currentPosition = -1
     private val broadcastReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -63,6 +66,7 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
         }
 
     init {
+        populateKeyState(true)
         context.registerReceiver(
             broadcastReceiver,
             IntentFilter().apply {
@@ -74,26 +78,36 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
     }
 
     override fun handleKeyEvent(event: KeyEvent): KeyEvent? {
-        if (event.action != KeyEvent.ACTION_DOWN) {
+        val device = event.device ?: return event
+        if (device.isExternal || event.keyCode != KeyEvent.KEYCODE_F3) {
             return event
         }
 
-        val deviceName = event.device.name
-
-        if (deviceName != "oplus,hall_tri_state_key" && deviceName != "oplus,tri-state-key") {
-            return event
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            populateKeyState(false)
         }
-
-        populateKeyState(false)
 
         return null
     }
 
     private fun populateKeyState(firstRun: Boolean) {
-        when (File("/proc/tristatekey/tri_state").readText().trim()) {
-            "1" -> handleMode(POSITION_TOP, firstRun)
-            "2" -> handleMode(POSITION_MIDDLE, firstRun)
-            "3" -> handleMode(POSITION_BOTTOM, firstRun)
+        try {
+            val file = File("/proc/tristatekey/tri_state")
+            if (file.exists()) {
+                val newPosition = when (file.readText().trim()) {
+                    "1" -> POSITION_TOP
+                    "2" -> POSITION_MIDDLE
+                    "3" -> POSITION_BOTTOM
+                    else -> return
+                }
+                if (!firstRun && newPosition == currentPosition) {
+                    return
+                }
+                currentPosition = newPosition
+                handleMode(newPosition, firstRun)
+            }
+        } catch (e: Throwable) {
+            Log.e(TAG, "Failed to read tri_state", e)
         }
     }
 
@@ -172,8 +186,9 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
         // Set zen mode
         notificationManager.setZenMode(zenMode, null, TAG)
 
-        // Wait until zen mode change is committed
-        while (notificationManager.zenMode != zenMode) {
+        // Wait until zen mode change is committed (bounded so the executor cannot stall).
+        val deadline = SystemClock.elapsedRealtime() + ZEN_MODE_TIMEOUT_MS
+        while (notificationManager.zenMode != zenMode && SystemClock.elapsedRealtime() < deadline) {
             Thread.sleep(10)
         }
     }
@@ -189,6 +204,7 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
 
     companion object {
         private const val TAG = "KeyHandler"
+        private const val ZEN_MODE_TIMEOUT_MS = 1000L
 
         // Intent actions
         const val CHANGED_ACTION = "org.lineageos.settings.UPDATE_SETTINGS"
