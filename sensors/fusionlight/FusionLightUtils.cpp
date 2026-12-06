@@ -261,6 +261,38 @@ bool ParseCZeroThresholds(const Json::Value& array, std::vector<double>& thresho
     return std::all_of(seen.begin(), seen.end(), [](bool value) { return value; });
 }
 
+bool ParseActiveScreenshotThresholds(const Json::Value& array,
+                                     std::vector<ActiveScreenshotThreshold>& thresholds) {
+    if (!array.isArray() || array.empty()) {
+        return false;
+    }
+    int32_t max_level = -1;
+    for (const auto& item : array) {
+        int32_t level;
+        if (!ReadRequiredInt(item, "Level", level) || level < 0) {
+            return false;
+        }
+        max_level = std::max(max_level, level);
+    }
+    thresholds.assign(max_level + 1, {});
+    std::vector<bool> seen(thresholds.size());
+    for (const auto& item : array) {
+        int32_t level;
+        ActiveScreenshotThreshold entry;
+        if (!ReadRequiredInt(item, "Level", level) || level < 0 || seen[level] ||
+            !ReadNumber(item["LuxRangeMin"], entry.lux_min) ||
+            !ReadNumber(item["LuxRangeMax"], entry.lux_max) ||
+            !ReadNumber(item["RawLuxMultipleUpperLimit"], entry.upper_multiple) ||
+            !ReadNumber(item["RawLuxMultipleLowerLimit"], entry.lower_multiple) ||
+            entry.lux_min > entry.lux_max) {
+            return false;
+        }
+        thresholds[level] = entry;
+        seen[level] = true;
+    }
+    return std::all_of(seen.begin(), seen.end(), [](bool value) { return value; });
+}
+
 template <typename Row, size_t Size>
 bool ParseChannelRows(const Json::Value& array, const char* index_name,
                       const std::array<const char*, Size>& names,
@@ -486,6 +518,9 @@ bool ParseConfig(std::istream& stream, FusionConfig& config, std::string& error)
          !ReadRequiredDuration(common, "CWBScreenshotPeriod", config.cwb.screenshot_period)) ||
         (common.isMember("ValidEventPeriod") &&
          !ReadRequiredDuration(common, "ValidEventPeriod", config.cwb.valid_event_period)) ||
+        (common.isMember("TriggerScreenShotDelay") &&
+         !ReadRequiredDuration(common, "TriggerScreenShotDelay",
+                               config.cwb.trigger_screenshot_delay)) ||
         (common.isMember("IRRatioFormulaType") &&
          !ReadInt(common["IRRatioFormulaType"], config.ir_ratio_formula)) ||
         (common.isMember("LowLightAccuracy") &&
@@ -511,6 +546,8 @@ bool ParseConfig(std::istream& stream, FusionConfig& config, std::string& error)
     config.screen_off_lux_supported = common["ScreenOffCalLuxSupported"].asBool();
     config.channel_count_policy_supported = common["ChannelCountPolicySupported"].asBool();
     config.fod_linearity_segment_supported = common["FODLinearityParasSegmentSupported"].asBool();
+    config.active_screenshot_threshold_supported =
+            common["ActiveScreenshotThresholdSupported"].asBool();
 
     if (config.screenshot_v2_1_supported ? !ParseV21Model(root, config, error)
                                          : !ParseViewModel(root, config, error)) {
@@ -546,6 +583,16 @@ bool ParseConfig(std::istream& stream, FusionConfig& config, std::string& error)
         !ParseCZeroThresholds(root["CZeroThreshold"], config.c_zero_thresholds)) {
         error = "invalid C-zero thresholds";
         return false;
+    }
+    if (config.active_screenshot_threshold_supported &&
+        root["ActiveScreenshotThreshold"].isArray()) {
+        if (!ParseActiveScreenshotThresholds(root["ActiveScreenshotThreshold"],
+                                             config.active_screenshot_thresholds)) {
+            error = "invalid active screenshot thresholds";
+            return false;
+        }
+    } else {
+        config.active_screenshot_threshold_supported = false;
     }
 
     if (config.linearity_brightness.empty() || config.ir_thresholds.size() != kIrBandCount ||

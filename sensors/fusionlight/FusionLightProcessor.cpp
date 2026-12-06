@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 #include <android-base/logging.h>
 #include <android-base/properties.h>
@@ -24,20 +25,51 @@ using namespace std::chrono_literals;
 
 namespace {
 
-constexpr size_t kMaxScreenSamples = 8;
+constexpr size_t kMaxScreenSamples = 16;
 constexpr size_t kMedianWindowSize = 3;
 constexpr int64_t kSampleGracePeriods = 4;
 constexpr double kBrightnessStepJumpThreshold = 0.15;
-constexpr auto kSampleFreshnessMargin = 150ms;
+constexpr auto kActiveCwbPeriod = 50ms;
+constexpr auto kSampleFreshnessMargin = 60ms;
 constexpr auto kMedianResetGap = 1000ms;
-constexpr float kMedianJumpAbsThreshold = 10.0f;
-constexpr float kMedianJumpRelThreshold = 0.5f;
+constexpr auto kOutlierResetGap = 5000ms;
 struct PendingEvent {
     Event event;
     Channels raw_channels = Channels::Zero();
     int32_t brightness = 0;
     bool dc_mode = false;
+    bool requires_fresh_sample = false;
 };
+
+bool IsLuxInRange(float lux, float ref_lux) {
+    if (ref_lux <= 1.0f) {
+        return lux <= 6.0f;
+    }
+    if (ref_lux <= 4.0f) {
+        return lux >= 1.0f && lux < 10.0f;
+    }
+    return lux >= ref_lux / 3.0f && lux <= 2.0f * ref_lux;
+}
+
+bool IsRawLuxJump(const FusionConfig& config, std::optional<float> baseline_lux,
+                  float last_raw_lux, float raw_lux) {
+    if ((raw_lux > 3.0f || last_raw_lux > 3.0f) &&
+        (raw_lux > 1.5f * last_raw_lux || raw_lux < 0.67f * last_raw_lux)) {
+        return true;
+    }
+    if (!config.active_screenshot_threshold_supported || !baseline_lux.has_value()) {
+        return false;
+    }
+    const float ref_base = std::max(last_raw_lux, 2.0f);
+    const float cur_raw = std::max(raw_lux, 1.0f);
+    for (const auto& entry : config.active_screenshot_thresholds) {
+        if (*baseline_lux > entry.lux_min && *baseline_lux <= entry.lux_max) {
+            return cur_raw > ref_base * entry.upper_multiple ||
+                   cur_raw < ref_base * entry.lower_multiple;
+        }
+    }
+    return false;
+}
 
 int FindRange(const std::vector<ValueRange>& ranges, double value) {
     for (int level = 0; level < ranges.size(); ++level) {
@@ -360,11 +392,26 @@ struct FusionLightProcessor::SharedState {
 
     void enqueueDeliveryLocked(Event event) { delivery.push_back(std::move(event)); }
 
+    std::chrono::nanoseconds maxSampleAge(int64_t integration_ms) const {
+        const auto effective_period = std::min(config.cwb.screenshot_period, kActiveCwbPeriod);
+        return std::max(effective_period + config.cwb.valid_event_period,
+                        std::chrono::milliseconds(integration_ms) + kSampleFreshnessMargin);
+    }
+
     void finishWaitingLocked() {
         if (!waiting_for_sample.has_value()) {
             return;
         }
-        if (last_screen_sample.has_value()) {
+        const auto event_time = std::chrono::nanoseconds(waiting_for_sample->event.timestamp);
+        const int64_t integration_ms = std::clamp<int64_t>(
+                static_cast<int64_t>(std::lround(waiting_for_sample->event.u.data[1])), 0, 500);
+        const auto max_age = maxSampleAge(integration_ms);
+        const bool can_use_last_sample =
+                !waiting_for_sample->requires_fresh_sample && last_screen_sample.has_value() &&
+                last_screen_sample->frame_end >= min_sample_end_time &&
+                last_screen_sample->frame_end <= event_time &&
+                event_time - last_screen_sample->frame_end <= max_age;
+        if (can_use_last_sample) {
             calibrateWithSampleLocked(*waiting_for_sample, *last_screen_sample);
             enqueueDeliveryLocked(std::move(waiting_for_sample->event));
         } else if (last_reliable_lux.has_value()) {
@@ -377,35 +424,50 @@ struct FusionLightProcessor::SharedState {
     }
 
     float applyMedianFilterLocked(std::chrono::nanoseconds event_time, float lux) {
-        if (!median_window.empty() &&
-            event_time - median_window.back().first >= kMedianResetGap) {
-            median_window.clear();
-            pending_jump_lux.reset();
-        } else if (!median_window.empty()) {
-            const float baseline = last_reliable_lux.value_or(median_window.back().second);
-            const float jump_threshold = std::max(kMedianJumpAbsThreshold,
-                                                  kMedianJumpRelThreshold * baseline);
-            if (std::abs(lux - baseline) > jump_threshold) {
-                const float confirm_threshold = std::max(kMedianJumpAbsThreshold,
-                                                         kMedianJumpRelThreshold *
-                                                                 std::max(lux, 0.0f));
-                const bool same_direction =
-                        pending_jump_lux.has_value() &&
-                        ((lux - baseline) * (*pending_jump_lux - baseline) > 0.0f);
-                if (pending_jump_lux.has_value() &&
-                    (std::abs(lux - *pending_jump_lux) <= confirm_threshold || same_direction)) {
-                    // Two consecutive samples confirm a real ambient step: reset filter window.
-                    const float confirmed_prev = *pending_jump_lux;
-                    median_window.clear();
-                    median_window.emplace_back(event_time, confirmed_prev);
-                    pending_jump_lux.reset();
-                } else {
-                    // Hold unconfirmed 1-sample optical/CWB spike out of median_window.
-                    pending_jump_lux = lux;
+        std::optional<std::chrono::nanoseconds> last_sample_time;
+        if (!median_window.empty()) {
+            last_sample_time = median_window.back().first;
+            if (event_time - *last_sample_time >= kMedianResetGap) {
+                median_window.clear();
+                if (event_time - *last_sample_time >= kOutlierResetGap) {
+                    spike_buf.clear();
+                }
+            }
+        }
+        if (last_reliable_lux.has_value() &&
+            (!last_sample_time.has_value() ||
+             event_time - *last_sample_time < kOutlierResetGap)) {
+            const float baseline = *last_reliable_lux;
+            if (!IsLuxInRange(lux, baseline)) {
+                if (spike_buf.empty()) {
+                    spike_buf.push_back(lux);
                     return baseline;
                 }
+                if (IsLuxInRange(lux, spike_buf.back())) {
+                    // Two consecutive mutually consistent samples confirm a real ambient step.
+                    const float confirmed_prev = spike_buf.back();
+                    median_window.clear();
+                    median_window.emplace_back(event_time, confirmed_prev);
+                    spike_buf.clear();
+                } else if (spike_buf.size() == 1) {
+                    // Hold 2nd inconsistent outlier out of median_window.
+                    spike_buf.push_back(lux);
+                    return baseline;
+                } else {
+                    float seed = spike_buf[1];
+                    if (IsLuxInRange(lux, spike_buf[0])) {
+                        seed = spike_buf[0];
+                    } else {
+                        std::array<float, 3> tri = {spike_buf[0], spike_buf[1], lux};
+                        std::sort(tri.begin(), tri.end());
+                        seed = tri[1];
+                    }
+                    median_window.clear();
+                    median_window.emplace_back(event_time, seed);
+                    spike_buf.clear();
+                }
             } else {
-                pending_jump_lux.reset();
+                spike_buf.clear();
             }
         }
         median_window.emplace_back(event_time, lux);
@@ -481,18 +543,19 @@ struct FusionLightProcessor::SharedState {
         const int64_t integration_ms = std::clamp<int64_t>(
                 static_cast<int64_t>(std::lround(pending_event.event.u.data[1])), 0, 500);
         const auto target_time = event_time - std::chrono::milliseconds(integration_ms / 2);
-        const auto max_age = config.cwb.screenshot_period + kSampleFreshnessMargin;
+        const auto max_age = maxSampleAge(integration_ms);
         const auto sample = SelectScreenSample(target_time, event_time, min_sample_end_time,
                                                max_age, screen_samples);
         if (sample.has_value()) {
             calibrateWithSampleLocked(pending_event, *sample);
             return true;
         }
-        if (!wait_for_fresh_sample && last_screen_sample.has_value()) {
+        if (!wait_for_fresh_sample && last_screen_sample.has_value() &&
+            last_screen_sample->frame_end >= min_sample_end_time) {
             calibrateWithSampleLocked(pending_event, *last_screen_sample);
             return true;
         }
-        if (last_reliable_lux.has_value()) {
+        if (!wait_for_fresh_sample && last_reliable_lux.has_value()) {
             pending_event.event.u.scalar = *last_reliable_lux;
             return true;
         }
@@ -505,11 +568,14 @@ struct FusionLightProcessor::SharedState {
         }
         const auto& sample = screen_samples.back();
         const auto event_time = std::chrono::nanoseconds(waiting_for_sample->event.timestamp);
+        const int64_t integration_ms = std::clamp<int64_t>(
+                static_cast<int64_t>(std::lround(waiting_for_sample->event.u.data[1])), 0, 500);
+        const auto max_age = maxSampleAge(integration_ms);
+        const auto effective_period = std::min(config.cwb.screenshot_period, kActiveCwbPeriod);
         if (sample.frame_end >= min_sample_end_time &&
-            ((sample.frame_end <= event_time &&
-              event_time - sample.frame_end <= config.cwb.screenshot_period + kSampleFreshnessMargin) ||
+            ((sample.frame_end <= event_time && event_time - sample.frame_end <= max_age) ||
              (sample.frame_end >= event_time &&
-              sample.frame_end - event_time <= config.cwb.screenshot_period * kSampleGracePeriods))) {
+              sample.frame_end - event_time <= effective_period * kSampleGracePeriods))) {
             calibrateWithSampleLocked(*waiting_for_sample, sample);
             enqueueDeliveryLocked(std::move(waiting_for_sample->event));
             waiting_for_sample.reset();
@@ -548,7 +614,7 @@ struct FusionLightProcessor::SharedState {
     std::deque<CwbSample> screen_samples;
     std::optional<CwbSample> last_screen_sample;
     std::deque<std::pair<std::chrono::nanoseconds, float>> median_window;
-    std::optional<float> pending_jump_lux;
+    std::vector<float> spike_buf;
     std::chrono::nanoseconds min_sample_end_time{0};
     std::chrono::nanoseconds last_event_time{0};
     std::optional<float> last_reliable_lux;
@@ -615,7 +681,7 @@ void FusionLightProcessor::setEnabled(bool enabled) {
             state_->screen_samples.clear();
             state_->last_screen_sample.reset();
             state_->median_window.clear();
-            state_->pending_jump_lux.reset();
+            state_->spike_buf.clear();
             state_->waiting_for_sample.reset();
             state_->delivery.clear();
             state_->min_sample_end_time = 0ns;
@@ -640,7 +706,7 @@ void FusionLightProcessor::setEnabled(bool enabled) {
         state_->screen_samples.clear();
         state_->last_screen_sample.reset();
         state_->median_window.clear();
-        state_->pending_jump_lux.reset();
+        state_->spike_buf.clear();
         state_->waiting_for_sample.reset();
         state_->delivery.clear();
         state_->min_sample_end_time = 0ns;
@@ -694,7 +760,7 @@ void FusionLightProcessor::processScreenOff(Event event, const Channels& raw_cha
             should_dispatch = state_->startDispatchLocked();
             state_->screen_samples.clear();
             state_->last_screen_sample.reset();
-            state_->pending_jump_lux.reset();
+            state_->spike_buf.clear();
             state_->min_sample_end_time = 0ns;
             state_->last_event_time = 0ns;
             state_->last_event_brightness = -1;
@@ -761,6 +827,7 @@ void FusionLightProcessor::process(const Event& event, int32_t fusion_light_hand
     bool start_sampler = false;
     bool request_cwb = false;
     bool straddle_step = false;
+    bool wait_for_fresh_sample = false;
     {
         std::lock_guard lifecycle_lock(lifecycle_mutex_);
         {
@@ -772,9 +839,8 @@ void FusionLightProcessor::process(const Event& event, int32_t fusion_light_hand
             start_sampler = state_->brightness <= 0;
             const bool raw_lux_jumped =
                     !start_sampler && state_->last_raw_lux.has_value() &&
-                    (raw_lux > 3.0f || *state_->last_raw_lux > 3.0f) &&
-                    (raw_lux > 1.5f * (*state_->last_raw_lux) ||
-                     raw_lux < 0.67f * (*state_->last_raw_lux));
+                    IsRawLuxJump(state_->config, state_->last_reliable_lux,
+                                 *state_->last_raw_lux, raw_lux);
             const bool brightness_step_jump =
                     !start_sampler && brightness_changed && state_->brightness > 0 &&
                     std::abs(brightness - state_->brightness) >=
@@ -782,11 +848,16 @@ void FusionLightProcessor::process(const Event& event, int32_t fusion_light_hand
             straddle_step = brightness_step_jump && !state_->held_straddle_sample &&
                             state_->last_reliable_lux.has_value();
             request_cwb = brightness_changed || raw_lux_jumped;
+            wait_for_fresh_sample = start_sampler || brightness_step_jump || raw_lux_jumped;
             if (start_sampler) {
                 state_->min_sample_end_time = event_time;
                 state_->last_event_time = 0ns;
                 state_->last_event_brightness = -1;
                 state_->last_reliable_lux.reset();
+                state_->cwb_failed = false;
+            } else if (raw_lux_jumped || brightness_step_jump) {
+                state_->min_sample_end_time =
+                        std::max(state_->min_sample_end_time, event_time);
                 state_->cwb_failed = false;
             }
             if (brightness_changed) {
@@ -802,6 +873,7 @@ void FusionLightProcessor::process(const Event& event, int32_t fusion_light_hand
         }
     }
     bool should_dispatch = false;
+    bool spike_request_cwb = false;
     {
         std::lock_guard lock(state_->mutex);
         if (!state_->active) {
@@ -809,7 +881,7 @@ void FusionLightProcessor::process(const Event& event, int32_t fusion_light_hand
         }
         state_->finishWaitingLocked();
         PendingEvent pending_event{std::move(fusion_light_event), raw_channels, brightness,
-                                   dc_mode};
+                                   dc_mode, wait_for_fresh_sample};
         if (straddle_step) {
             // Sensor integration window [T - integration_ms, T] straddled an abrupt
             // brightness step; hold last reliable lux for 1 sample until post-step sample.
@@ -818,8 +890,9 @@ void FusionLightProcessor::process(const Event& event, int32_t fusion_light_hand
             state_->enqueueDeliveryLocked(std::move(pending_event.event));
         } else {
             state_->held_straddle_sample = false;
-            if (state_->updateCalibrationLocked(pending_event, start_sampler)) {
+            if (state_->updateCalibrationLocked(pending_event, wait_for_fresh_sample)) {
                 state_->enqueueDeliveryLocked(std::move(pending_event.event));
+                spike_request_cwb = !state_->spike_buf.empty();
             } else if ((start_sampler || state_->cwb_failed) &&
                        !state_->last_screen_sample.has_value() &&
                        !state_->last_reliable_lux.has_value()) {
@@ -832,6 +905,9 @@ void FusionLightProcessor::process(const Event& event, int32_t fusion_light_hand
         state_->last_event_brightness = brightness;
         state_->last_raw_lux = raw_lux;
         should_dispatch = state_->startDispatchLocked();
+    }
+    if (spike_request_cwb) {
+        sampler_.requestSample();
     }
     if (should_dispatch) {
         state_->dispatch();

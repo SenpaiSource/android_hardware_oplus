@@ -36,6 +36,13 @@ struct ValueRange {
     double max = 0.0;
 };
 
+struct ActiveScreenshotThreshold {
+    double lux_min = 0.0;
+    double lux_max = 0.0;
+    double upper_multiple = 0.0;
+    double lower_multiple = 0.0;
+};
+
 struct CwbConfig {
     int32_t crop_left = 0;
     int32_t crop_top = 0;
@@ -46,6 +53,7 @@ struct CwbConfig {
     bool screenshot_weighted = false;
     std::chrono::milliseconds screenshot_period{0};
     std::chrono::milliseconds valid_event_period{90};
+    std::chrono::milliseconds trigger_screenshot_delay{2000};
     std::vector<int32_t> weights;
 };
 
@@ -71,6 +79,7 @@ struct FusionConfig {
     bool screen_off_lux_supported = false;
     bool channel_count_policy_supported = false;
     bool fod_linearity_segment_supported = false;
+    bool active_screenshot_threshold_supported = false;
 
     CwbConfig cwb;
 
@@ -92,6 +101,7 @@ struct FusionConfig {
     std::vector<ViewSegment> segments;
     std::vector<std::array<Polynomial, kChannelCount>> fod_linearity;
     Channels fod_linearity_constant = Channels::Zero();
+    std::vector<ActiveScreenshotThreshold> active_screenshot_thresholds;
 };
 
 std::optional<FusionConfig> LoadConfig(const std::string& sensor_name);
