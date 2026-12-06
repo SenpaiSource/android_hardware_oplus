@@ -8,6 +8,7 @@
 #include <aidl/vendor/qti/hardware/display/config/BnDisplayConfigCallback.h>
 #include <aidl/vendor/qti/hardware/display/config/IDisplayConfig.h>
 #include <aidlcommonsupport/NativeHandle.h>
+#include <algorithm>
 #include <android-base/logging.h>
 #include <ui/ColorSpace.h>
 #include <ui/GraphicBuffer.h>
@@ -35,6 +36,7 @@ using aidl::vendor::qti::hardware::display::config::TUIEventType;
 
 constexpr auto kServiceRetryPeriod = 2s;
 constexpr auto kRequestTimeout = 1s;
+constexpr auto kActiveSamplePeriod = 50ms;
 constexpr int32_t kPrimaryDisplay = static_cast<int32_t>(DisplayType::PRIMARY);
 constexpr uint64_t kBufferUsage = GRALLOC_USAGE_SW_READ_OFTEN | GRALLOC_USAGE_SW_WRITE_OFTEN;
 
@@ -251,7 +253,7 @@ void CwbSampler::threadLoop() {
     const auto& state = state_;
     const auto& config = config_;
     const auto& sample_callback = state->sample_callback;
-    const auto period = config.screenshot_period;
+    const auto period = std::min(config.screenshot_period, kActiveSamplePeriod);
     auto next_sample = std::chrono::steady_clock::now();
     std::shared_ptr<IDisplayConfig> service;
     sp<GraphicBuffer> buffer;
@@ -384,10 +386,8 @@ void CwbSampler::threadLoop() {
         if (sample_callback) {
             sample_callback(std::move(sample));
         }
-        next_sample += period;
-        if (next_sample < std::chrono::steady_clock::now()) {
-            next_sample = std::chrono::steady_clock::now();
-        }
+        const auto now = std::chrono::steady_clock::now();
+        next_sample = std::clamp(next_sample + period, now, now + period);
     }
 }
 
