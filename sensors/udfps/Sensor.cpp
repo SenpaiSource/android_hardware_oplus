@@ -20,11 +20,13 @@
 #include <log/log.h>
 #include <utils/SystemClock.h>
 
+#include <cerrno>
 #include <cmath>
+#include <cstdio>
 
 namespace {
 
-static bool readFpState(int fd, int& screenX, int& screenY) {
+static bool readFpState(int fd, int& screenX, int& screenY, bool& fingerDown) {
     char buffer[512];
     int state = 0;
     int rc;
@@ -35,19 +37,21 @@ static bool readFpState(int fd, int& screenX, int& screenY) {
         return false;
     }
 
-    rc = read(fd, &buffer, sizeof(buffer));
+    rc = read(fd, &buffer, sizeof(buffer) - 1);
     if (rc < 0) {
         ALOGE("failed to read state: %d", rc);
         return false;
     }
+    buffer[rc] = '\0';
 
     rc = sscanf(buffer, "%d,%d,%d", &screenX, &screenY, &state);
-    if (rc < 0) {
+    if (rc != 3) {
         ALOGE("failed to parse fp state: %d", rc);
         return false;
     }
 
-    return state > 0;
+    fingerDown = state != 0;
+    return true;
 }
 
 }  // anonymous namespace
@@ -242,7 +246,7 @@ UdfpsSensor::UdfpsSensor(int32_t sensorHandle, ISensorsEventCallback* callback)
         ALOGE("failed to open wait pipe: %d", rc);
     }
 
-    mPollFd = open("/sys/kernel/oplus_display/fp_state", O_RDONLY);
+    mPollFd = open("/sys/kernel/oplus_udfps/fp_state", O_RDONLY);
     if (mPollFd < 0) {
         ALOGE("failed to open poll fd: %d", mPollFd);
     }
@@ -285,36 +289,59 @@ void UdfpsSensor::setOperationMode(OperationMode mode) {
 
 void UdfpsSensor::run() {
     std::unique_lock<std::mutex> runLock(mRunMutex);
-    bool reportEvent = false;
+    bool armed = false;
+    bool rearm = true;
 
     while (!mStopThread) {
         if (!mIsEnabled || mMode == OperationMode::DATA_INJECTION) {
-            reportEvent = false;
+            rearm = true;
             mWaitCV.wait(runLock, [&] {
                 return ((mIsEnabled && mMode == OperationMode::NORMAL) || mStopThread);
             });
         } else {
+            if (rearm) {
+                bool fingerDown = false;
+                if (readFpState(mPollFd, mScreenX, mScreenY, fingerDown)) {
+                    armed = !fingerDown;
+                } else {
+                    armed = false;
+                }
+                rearm = false;
+            }
+
             // Cannot hold lock while polling.
             runLock.unlock();
             int rc = poll(mPolls, 2, -1);
             runLock.lock();
 
             if (rc < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
                 ALOGE("failed to poll: %d", rc);
                 mStopThread = true;
                 continue;
             }
 
-            if (mPolls[1].revents == mPolls[1].events && readFpState(mPollFd, mScreenX, mScreenY) &&
-                reportEvent) {
-                mIsEnabled = false;
-                mCallback->postEvents(readEvents(), isWakeUpSensor());
-            } else if (mPolls[0].revents == mPolls[0].events) {
+            if (mPolls[0].revents & POLLIN) {
                 char buf;
                 read(mWaitPipeFd[0], &buf, sizeof(buf));
             }
 
-            reportEvent = true;
+            if (mPolls[1].revents & (POLLERR | POLLPRI)) {
+                bool fingerDown = false;
+                if (!readFpState(mPollFd, mScreenX, mScreenY, fingerDown)) {
+                    armed = false;
+                } else if (fingerDown) {
+                    if (armed && mIsEnabled) {
+                        mIsEnabled = false;
+                        mCallback->postEvents(readEvents(), isWakeUpSensor());
+                    }
+                    armed = false;
+                } else {
+                    armed = true;
+                }
+            }
         }
     }
 }
