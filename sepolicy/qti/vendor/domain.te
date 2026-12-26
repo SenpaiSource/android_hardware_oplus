@@ -1,0 +1,3 @@
+# QTI BoostFramework probes AIDL perf2/qspmhal from app domains that do not need them
+dontaudit domain vendor_hal_perf2_service:service_manager find;
+dontaudit domain vendor_hal_qspmhal_service:service_manager find;
