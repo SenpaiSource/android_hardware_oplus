@@ -1,13 +1,17 @@
 package android.view;
 
 import android.graphics.ColorSpace;
+import android.graphics.Rect;
 import android.hardware.DataSpace;
 import android.os.Process;
+import android.os.RemoteException;
 import android.util.Log;
 import android.window.ScreenCaptureInternal;
 
 import com.oplus.app.OplusScreenShotOptions;
 import com.oplus.app.OplusScreenShotResult;
+
+import java.util.List;
 
 public class OplusWindowManager {
 
@@ -17,6 +21,8 @@ public class OplusWindowManager {
 
     public void requestKeyguard(String command) {}
     public boolean setPreferredDisplayMode(int mode) { return false; }
+    public void getFocusedWindowFrame(Rect frame) throws RemoteException {}
+    public List<Rect> getSplitAreaRegion() throws RemoteException { return null; }
 
     /**
      * Capture a single SurfaceControl into a HardwareBuffer.
