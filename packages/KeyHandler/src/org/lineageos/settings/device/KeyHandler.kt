@@ -123,6 +123,7 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
     private fun handleMode(position: Int, firstRun: Boolean) {
         val muteMedia = sharedPreferences.getBoolean(MUTE_MEDIA_WITH_SILENT, false)
         val showDialog = sharedPreferences.getBoolean(SHOW_DIALOG, true)
+        val dialogStyle = sharedPreferences.getString(DIALOG_STYLE, STYLE_SIDE) ?: STYLE_SIDE
 
         val mode =
             when (position) {
@@ -176,7 +177,7 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
             }
 
             if (!firstRun) {
-                if (showDialog) sendNotification(position, mode)
+                if (showDialog) sendNotification(position, mode, dialogStyle)
                 vibrateIfNeeded(mode)
             }
         }
@@ -193,11 +194,12 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
         }
     }
 
-    private fun sendNotification(position: Int, mode: Int) {
+    private fun sendNotification(position: Int, mode: Int, style: String) {
         context.sendBroadcast(
             Intent(CHANGED_ACTION).apply {
                 putExtra("position", position)
                 putExtra("mode", mode)
+                putExtra("style", style)
             }
         )
     }
@@ -220,6 +222,11 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
         private const val ALERT_SLIDER_BOTTOM_KEY = "config_bottom_position"
         private const val MUTE_MEDIA_WITH_SILENT = "config_mute_media"
         private const val SHOW_DIALOG = "config_show_dialog"
+        private const val DIALOG_STYLE = "config_dialog_style"
+
+        // Dialog styles
+        const val STYLE_SIDE = "side"
+        const val STYLE_DYNAMIC_BAR = "dynamic_bar"
 
         // ZEN constants
         private const val ZEN_OFFSET = 2

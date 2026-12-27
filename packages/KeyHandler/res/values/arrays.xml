@@ -27,4 +27,14 @@
         <item>8</item>
         <item>9</item>
     </string-array>
+
+    <string-array name="alert_slider_dialog_style_entries" translatable="false">
+        <item>@string/alert_slider_dialog_style_side</item>
+        <item>@string/alert_slider_dialog_style_dynamic_bar</item>
+    </string-array>
+
+    <string-array name="alert_slider_dialog_style_entry_values" translatable="false">
+        <item>side</item>
+        <item>dynamic_bar</item>
+    </string-array>
 </resources>

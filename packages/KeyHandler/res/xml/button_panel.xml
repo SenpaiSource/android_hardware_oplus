@@ -49,5 +49,15 @@
             android:summary="@string/alert_slider_notification_dialog_summary"
             android:defaultValue="true" />
 
+        <ListPreference
+            android:key="config_dialog_style"
+            android:title="@string/alert_slider_dialog_style_title"
+            android:dialogTitle="@string/alert_slider_dialog_style_title"
+            android:entries="@array/alert_slider_dialog_style_entries"
+            android:entryValues="@array/alert_slider_dialog_style_entry_values"
+            android:defaultValue="side"
+            android:dependency="config_show_dialog"
+            app:useSimpleSummaryProvider="true" />
+
     </PreferenceCategory>
 </PreferenceScreen>
