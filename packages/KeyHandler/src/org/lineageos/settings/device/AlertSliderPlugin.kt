@@ -39,8 +39,9 @@ class AlertSliderPlugin : OverlayPlugin {
                     KeyHandler.CHANGED_ACTION -> {
                         synchronized(dialogLock) {
                             val style = intent.getStringExtra("style") ?: KeyHandler.STYLE_SIDE
-                            if (style == KeyHandler.STYLE_DYNAMIC_BAR) {
-                                // Let SystemUI's Lunaris Bar handle ringer mode changes natively.
+                            if (style == KeyHandler.STYLE_ALAI_CAPSULE ||
+                                style == KeyHandler.STYLE_DYNAMIC_BAR) {
+                                // Let SystemUI's Alai Capsule handle alert slider changes natively.
                                 handler.sendEmptyMessage(MSG_DIALOG_DISMISS)
                                 return
                             }

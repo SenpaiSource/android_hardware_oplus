@@ -226,6 +226,7 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
 
         // Dialog styles
         const val STYLE_SIDE = "side"
+        const val STYLE_ALAI_CAPSULE = "alai_capsule"
         const val STYLE_DYNAMIC_BAR = "dynamic_bar"
 
         // ZEN constants

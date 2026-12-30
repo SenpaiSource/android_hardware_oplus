@@ -28,6 +28,6 @@
     <string name="alert_slider_notification_dialog_summary">Display a dialog when the alert slider position changes</string>
     <string name="alert_slider_dialog_style_title">Dialog style</string>
     <string name="alert_slider_dialog_style_side">Side</string>
-    <string name="alert_slider_dialog_style_dynamic_bar">Dynamic bar</string>
+    <string name="alert_slider_dialog_style_alai_capsule">Alai Capsule</string>
 
 </resources>
