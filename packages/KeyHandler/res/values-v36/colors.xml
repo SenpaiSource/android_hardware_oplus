@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Command Light Palette (matches Settings & AlaiPlus subpages) -->
+    <color name="legacy_settingslib_materialColorSurfaceContainer">#FFF6F6F8</color>
+    <color name="settingslib_materialColorBackground">#FFF6F6F8</color>
+    <color name="settingslib_materialColorOnBackground">#FF0F1116</color>
+    <color name="settingslib_materialColorSurface">#FFF6F6F8</color>
+    <color name="settingslib_materialColorSurfaceContainer">#FFF6F6F8</color>
+    <color name="settingslib_materialColorSurfaceContainerLowest">#FFFFFFFF</color>
+    <color name="settingslib_materialColorSurfaceContainerLow">#FFFFFFFF</color>
+    <color name="settingslib_materialColorSurfaceBright">#FFFFFFFF</color>
+    <color name="settingslib_materialColorSurfaceDim">#FFECEEF3</color>
+    <color name="settingslib_materialColorSurfaceContainerHigh">#FFF3F4F8</color>
+    <color name="settingslib_materialColorSurfaceContainerHighest">#FFE7E9EF</color>
+    <color name="settingslib_materialColorSurfaceVariant">#FFF2F3F6</color>
+    <color name="settingslib_materialColorOnSurface">#FF0F1116</color>
+    <color name="settingslib_materialColorOnSurfaceVariant">#FF555C6B</color>
+    <color name="settingslib_materialColorOutline">#FFAEB5C2</color>
+    <color name="settingslib_materialColorOutlineVariant">#170F1219</color>
+
+    <color name="settingslib_materialColorPrimary">#FF0F1116</color>
+    <color name="settingslib_materialColorOnPrimary">#FFFFFFFF</color>
+    <color name="settingslib_materialColorPrimaryContainer">#FFE9EBF0</color>
+    <color name="settingslib_materialColorOnPrimaryContainer">#FF0F1116</color>
+    <color name="settingslib_materialColorSecondary">#FF555C6B</color>
+    <color name="settingslib_materialColorOnSecondary">#FFFFFFFF</color>
+    <color name="settingslib_materialColorSecondaryContainer">#FFECEEF3</color>
+    <color name="settingslib_materialColorOnSecondaryContainer">#FF0F1116</color>
+
+    <color name="settingslib_state_on_color">#FFE9EBF0</color>
+    <color name="settingslib_state_off_color">#FFE9EBF0</color>
+    <color name="settingslib_thumb_disabled_color">#FFAEB5C2</color>
+    <color name="settingslib_thumb_on_color">#FFFFFFFF</color>
+    <color name="settingslib_thumb_off_color">#FF596170</color>
+    <color name="settingslib_track_on_color">#FF0F1116</color>
+    <color name="settingslib_track_off_color">#FFE7E9EF</color>
+    <color name="settingslib_dialog_accent">#FF0F1116</color>
+    <color name="settingslib_dialog_background">#FFFFFFFF</color>
+    <color name="settingslib_track_online_color">@color/settingslib_switch_track_outline_color</color>
+    <color name="settingslib_colorSurfaceHeader">#FFF6F6F8</color>
+    <color name="settingslib_text_color_preference_category_title">#FF7E8594</color>
+    <color name="settingslib_spinner_title_color">#FF0F1116</color>
+    <color name="settingslib_spinner_dropdown_color">#FF0F1116</color>
+</resources>

@@ -7,6 +7,8 @@
 
     <!-- Alert slider -->
     <string name="alert_slider_category_title">Alert slider</string>
+    <string name="alert_slider_positions_category">Positions</string>
+    <string name="alert_slider_behavior_category">Behavior</string>
     <string name="alert_slider_selection_dialog_title">Action</string>
     <string name="alert_slider_top_position">Top position</string>
     <string name="alert_slider_middle_position">Middle position</string>
