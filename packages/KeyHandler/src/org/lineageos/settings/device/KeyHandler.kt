@@ -57,10 +57,7 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
                         }
                     }
 
-                    Intent.ACTION_BOOT_COMPLETED -> {
-                        populateKeyState(true)
-                        WifiLatencyManager.onBootCompleted(context)
-                    }
+                    Intent.ACTION_BOOT_COMPLETED -> populateKeyState(true)
                 }
             }
         }
@@ -74,7 +71,6 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
                 addAction(Intent.ACTION_BOOT_COMPLETED)
             },
         )
-        WifiLatencyManager.init(context)
     }
 
     override fun handleKeyEvent(event: KeyEvent): KeyEvent? {
