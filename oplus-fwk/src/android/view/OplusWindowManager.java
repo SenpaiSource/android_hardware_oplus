@@ -23,6 +23,10 @@ public class OplusWindowManager {
     public boolean setPreferredDisplayMode(int mode) { return false; }
     public void getFocusedWindowFrame(Rect frame) throws RemoteException {}
     public List<Rect> getSplitAreaRegion() throws RemoteException { return null; }
+    public void registerOplusWindowStateObserver(IOplusWindowStateObserver observer)
+            throws RemoteException {}
+    public void unregisterOplusWindowStateObserver(IOplusWindowStateObserver observer)
+            throws RemoteException {}
 
     /**
      * Capture a single SurfaceControl into a HardwareBuffer.
